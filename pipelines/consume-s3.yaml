@@ -1,0 +1,67 @@
+# Disable the Connect HTTP server for this pipeline.
+http:
+  enabled: false
+input:
+  nats_jetstream:
+    # Connect to the NATS service over the Compose network.
+    urls: [nats://nats:4222]
+    # Read from this JetStream stream, filtering by the subject below.
+    stream: TRANSACTIONS
+    subject: transactions.v1
+    # Keep a separate delivery and acknowledgement position for this sink.
+    durable: parquet-s3
+    # Start a new consumer at the earliest available message. An existing durable resumes.
+    deliver: all
+    # JetStream can redeliver a message if it remains unacknowledged for this long.
+    ack_wait: 60s
+pipeline:
+  # Process messages with a single pipeline worker.
+  threads: 1
+  processors:
+    # Decode demo.Transaction using the definitions in /proto. Preserve snake_case field names.
+    - protobuf:
+        operator: to_json
+        message: demo.Transaction
+        import_paths: [/proto]
+        use_proto_names: true
+    # Restore integer types for Parquet and use zero for omitted protobuf numeric fields.
+    - mapping: |
+        root = this
+        root.amount_minor = this.amount_minor.or(0).int64()
+        root.occurred_at_unix_ms = this.occurred_at_unix_ms.or(0).int64()
+    - parquet_encode:
+        # Use Snappy compression for the columns in the schema below.
+        default_compression: snappy
+        # Define the output column names and their Parquet types.
+        schema:
+          - {name: transaction_id, type: UTF8}
+          - {name: account_id, type: UTF8}
+          - {name: amount_minor, type: INT64}
+          - {name: currency, type: UTF8}
+          - {name: occurred_at_unix_ms, type: INT64}
+          - {name: merchant, type: UTF8}
+          - {name: status, type: UTF8}
+output:
+  switch:
+    cases:
+      # Reject records with processing errors. Successful records use the following output.
+      - check: errored()
+        output:
+          reject: '${! error() }'
+      - output:
+          aws_s3:
+            bucket: transactions
+            # Use the stream sequence in the object key so redeliveries target the same object.
+            path: 'transactions/transaction-${! meta("nats_sequence_stream") }.parquet'
+            # Send S3 requests to the local MinIO API.
+            endpoint: http://minio:9000
+            # Use this region when signing S3 requests.
+            region: us-east-1
+            # Put the bucket name in the URL path so the hostname stays minio.
+            force_path_style_urls: true
+            # Authenticate with the demo account configured on the MinIO service.
+            credentials:
+              id: demo-access
+              secret: demo-secret-password
+            # Label the uploaded object as Parquet in its metadata.
+            content_type: application/vnd.apache.parquet

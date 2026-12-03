@@ -1,0 +1,65 @@
+# Set the Compose project name used for resources such as networks and volumes.
+name: redpanda-nats
+# Share the image, mounts and environment across the four Connect services.
+x-connect: &connect
+  image: redpandadata/connect:4.89.0
+  volumes:
+    # Mount pipeline definitions, protobuf schemas and input data read-only.
+    - ./pipelines:/pipelines:ro
+    - ./proto:/proto:ro
+    - ./data:/data:ro
+    # Expose files written by the local consumer in the host output directory.
+    - ./output:/output
+  environment:
+    # Publishers include this value in message IDs. It defaults to demo.
+    RUN_ID: ${RUN_ID:-demo}
+services:
+  nats:
+    image: nats:2.11.8-alpine
+    # Enable JetStream, persist its data in /data and serve monitoring on port 8222.
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    # Expose client and monitoring ports on the host loopback interface.
+    ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"]
+    volumes: ["nats-data:/data"]
+  minio:
+    # Build the tagged MinIO image from the Dockerfile in this directory.
+    build: ./minio
+    image: redpanda-nats-minio:2025-10-15
+    # Store objects in /data and serve the web console on port 9001.
+    command: server /data --console-address :9001
+    environment:
+      # Set the local demo credentials used by the S3 consumer.
+      MINIO_ROOT_USER: demo-access
+      MINIO_ROOT_PASSWORD: demo-secret-password
+    # Expose the S3 API and web console on the host loopback interface.
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["minio-data:/data"]
+  tools:
+    # Run this service on demand or when the tools profile is enabled.
+    profiles: [tools]
+    build:
+      # Build from the repository root using the tools Dockerfile.
+      context: .
+      dockerfile: tools/Dockerfile
+    # Mount the checkout so demo tools can read and write project files.
+    volumes: [".:/work"]
+  publish-csv:
+    <<: *connect
+    # Run this service on demand or when the tools profile is enabled.
+    profiles: [tools]
+    command: ["run", "/pipelines/publish-csv.yaml"]
+  publish-parquet:
+    <<: *connect
+    # Run this service on demand or when the tools profile is enabled.
+    profiles: [tools]
+    command: ["run", "/pipelines/publish-parquet.yaml"]
+  consume-local:
+    <<: *connect
+    command: ["run", "/pipelines/consume-local.yaml"]
+  consume-s3:
+    <<: *connect
+    command: ["run", "/pipelines/consume-s3.yaml"]
+# Keep JetStream state and MinIO objects in separate named volumes.
+volumes:
+  nats-data:
+  minio-data:

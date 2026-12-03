@@ -1,0 +1,6 @@
+transaction_id,account_id,amount_minor,currency,occurred_at_unix_ms,merchant,status
+txn-001,acct-001,1250,GBP,1795860000000,Coffee Shop,SETTLED
+txn-002,acct-002,9999,USD,1795860060000,Book Store,SETTLED
+txn-003,acct-001,-1250,GBP,1795860120000,Coffee Shop,REFUNDED
+txn-004,acct-003,0,EUR,1795860180000,Verification,AUTHORIZED
+txn-005,acct-004,9007199254740993,JPY,1795860240000,Precision Test,SETTLED

@@ -1,0 +1,35 @@
+# Disable the Connect HTTP server for this pipeline.
+http:
+  enabled: false
+input:
+  parquet:
+    # Read the source file from the mounted data directory.
+    paths: [/data/transactions.parquet]
+pipeline:
+  processors:
+    # Convert the amount in minor units and the Unix timestamp in milliseconds to 64-bit integers.
+    - mapping: |
+        root = this
+        root.amount_minor = this.amount_minor.int64()
+        root.occurred_at_unix_ms = this.occurred_at_unix_ms.int64()
+    # Encode each record as a binary demo.Transaction using the definitions in /proto.
+    - protobuf:
+        operator: from_json
+        message: demo.Transaction
+        import_paths: [/proto]
+output:
+  switch:
+    cases:
+      # Reject records with processing errors. Successful records use the following output.
+      - check: errored()
+        output:
+          reject: '${! error() }'
+      - output:
+          nats_jetstream:
+            # Connect to the NATS service over the Compose network.
+            urls: [nats://nats:4222]
+            # Publish to the subject captured by the TRANSACTIONS stream.
+            subject: transactions.v1
+            # JetStream uses this run, source and counter combination for duplicate detection.
+            headers:
+              Nats-Msg-Id: '${RUN_ID}-parquet-${! counter() }'

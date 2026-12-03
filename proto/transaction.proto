@@ -1,0 +1,13 @@
+syntax = "proto3";
+package demo;
+
+// Amounts are signed integer minor units (pence/cents), never floating point.
+message Transaction {
+  string transaction_id = 1;
+  string account_id = 2;
+  int64 amount_minor = 3;
+  string currency = 4;
+  int64 occurred_at_unix_ms = 5;
+  string merchant = 6;
+  string status = 7;
+}
